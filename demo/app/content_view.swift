@@ -50,7 +50,7 @@ struct ContentView: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
 
-                // Floating menu. It has its own drag gesture and position.
+                // Floating menu. It has its owndrag gesture and position.
                 if menuIsVisible {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
