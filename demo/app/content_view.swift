@@ -7,14 +7,21 @@ struct ContentView: View {
         case kaslr = 1
         case exploit = 2
         case find = 3
-        case remote = 4        // remotecall'ing... (1/3)
+        case remote = 4
         case done = 5
         case failed = 6
-        case remote2 = 7       // remotecall'ing... (2/3)
-        case remote3 = 8       // remotecall'ing... (3/3)
+        case remote2 = 7
+        case remote3 = 8
     }
 
     @State private var phase: Phase = .idle
+    @State private var menuIsVisible = false
+
+    // Independent positions: dragging the button does not move the menu.
+    @State private var buttonPosition = CGPoint(x: 70, y: 180)
+    @State private var menuPosition = CGPoint(x: 175, y: 290)
+    @State private var buttonDragOffset = CGSize.zero
+    @State private var menuDragOffset = CGSize.zero
 
     private var title: String {
         switch phase {
@@ -39,56 +46,143 @@ struct ContentView: View {
     }
 
     var body: some View {
-        VStack {
-            Spacer()
-            Button(action: run) {
-                Text(title)
-                    .foregroundColor(isBlue ? .blue : .primary)
+        GeometryReader { geometry in
+            ZStack(alignment: .topLeading) {
+                Color.clear
+
+                // Floating menu. It has its own drag gesture and position.
+                if menuIsVisible {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("Demo menu")
+                                .font(.headline)
+                            Spacer()
+                            Button {
+                                menuIsVisible = false
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(.secondary)
+                                    .padding(6)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Divider()
+
+                        Button(action: run) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "play.fill")
+                                Text(title)
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundColor(isBlue ? .blue : .primary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!isEnabled)
+                    }
+                    .padding(16)
+                    .frame(width: 230)
+                    .background(.regularMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 18))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 18)
+                            .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
+                    .position(menuPosition)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { value in
+                                let dx = value.translation.width - menuDragOffset.width
+                                let dy = value.translation.height - menuDragOffset.height
+                                menuPosition.x += dx
+                                menuPosition.y += dy
+                                menuDragOffset = value.translation
+                            }
+                            .onEnded { _ in
+                                menuDragOffset = .zero
+                            }
+                    )
+                }
+
+                // Floating toggle button. Drag it to move; tap to show/hide.
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 58, height: 58)
+                    .background(Color.accentColor)
+                    .clipShape(Circle())
+                    .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+                    .contentShape(Circle())
+                    .position(buttonPosition)
+                    .onTapGesture {
+                        menuIsVisible.toggle()
+                    }
+                    .gesture(
+                        DragGesture()
+                            .onChanged { value in
+                                let dx = value.translation.width - buttonDragOffset.width
+                                let dy = value.translation.height - buttonDragOffset.height
+                                buttonPosition.x += dx
+                                buttonPosition.y += dy
+                                buttonDragOffset = value.translation
+                            }
+                            .onEnded { _ in
+                                buttonDragOffset = .zero
+                            }
+                    )
             }
-            .buttonStyle(.plain)
-            .disabled(!isEnabled)
-            Spacer()
+            .onAppear {
+                // Place the controls in a usable spot on the current screen.
+                if buttonPosition == CGPoint(x: 70, y: 180) {
+                    buttonPosition = CGPoint(x: 48, y: min(180, geometry.size.height - 70))
+                }
+                if menuPosition == CGPoint(x: 175, y: 290) {
+                    menuPosition = CGPoint(x: geometry.size.width / 2,
+                                           y: min(290, geometry.size.height - 130))
+                }
+
+                if CommandLine.arguments.contains("--krw-self-test") {
+                    phase = .kaslr
+                    UIApplication.shared.isIdleTimerDisabled = true
+                    KRWSelfTestRun { passed in
+                        DispatchQueue.main.async {
+                            UIApplication.shared.isIdleTimerDisabled = false
+                            phase = passed ? .done : .failed
+                            exit(passed ? 0 : 1)
+                        }
+                    }
+                    return
+                }
+                if CommandLine.arguments.contains("--rc-getpid-only") {
+                    phase = .kaslr
+                    UIApplication.shared.isIdleTimerDisabled = true
+                    RCGetPIDSelfTestRun { passed in
+                        DispatchQueue.main.async {
+                            UIApplication.shared.isIdleTimerDisabled = false
+                            phase = passed ? .done : .failed
+                            exit(passed ? 0 : 1)
+                        }
+                    }
+                    return
+                }
+                if CommandLine.arguments.contains("--auto-run") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        run()
+                    }
+                }
+            }
         }
         .navigationTitle("Demo")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            if CommandLine.arguments.contains("--krw-self-test") {
-                phase = .kaslr
-                UIApplication.shared.isIdleTimerDisabled = true
-                KRWSelfTestRun { passed in
-                    DispatchQueue.main.async {
-                        UIApplication.shared.isIdleTimerDisabled = false
-                        phase = passed ? .done : .failed
-                        exit(passed ? 0 : 1)
-                    }
-                }
-                return
-            }
-            if CommandLine.arguments.contains("--rc-getpid-only") {
-                phase = .kaslr
-                UIApplication.shared.isIdleTimerDisabled = true
-                RCGetPIDSelfTestRun { passed in
-                    DispatchQueue.main.async {
-                        UIApplication.shared.isIdleTimerDisabled = false
-                        phase = passed ? .done : .failed
-                        exit(passed ? 0 : 1)
-                    }
-                }
-                return
-            }
-            if CommandLine.arguments.contains("--auto-run") {
-                // Give the first frame a moment to render before starting.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    run()
-                }
-            }
-        }
     }
 
     private func run() {
         guard isEnabled else { return }
         phase = .kaslr
-        // Long exploit phases: keep the display from sleeping mid-run.
         UIApplication.shared.isIdleTimerDisabled = true
         RemoteCallRun { newPhase in
             DispatchQueue.main.async {
@@ -97,13 +191,9 @@ struct ContentView: View {
                     if mapped == .failed {
                         UIApplication.shared.isIdleTimerDisabled = false
                     } else if mapped == .done {
-                        // Drop to the Home Screen so the SpringBoard overlay
-                        // is what remains on screen, then exit the app.
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                            UIApplication.shared.perform(
-                                NSSelectorFromString("suspend"))
-                            DispatchQueue.main.asyncAfter(
-                                deadline: .now() + 0.5) {
+                            UIApplication.shared.perform(NSSelectorFromString("suspend"))
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                                 exit(0)
                             }
                         }
